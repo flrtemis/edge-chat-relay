@@ -1,0 +1,31 @@
+name: Build OpenDialogue
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - arena/63240f85-edge-chat-relay
+    paths:
+      - 'OpenDialogue/**'
+      - '.github/workflows/build-open-dialogue.yml'
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Publish framework-dependent single-file app
+        shell: pwsh
+        run: dotnet publish OpenDialogue/OpenDialogue.csproj -c Release -r win-x64 -p:SelfContained=false -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=None -o "$env:RUNNER_TEMP\OpenDialogue-publish"
+      - name: Package Windows build
+        shell: pwsh
+        run: Compress-Archive -Path "$env:RUNNER_TEMP\OpenDialogue-publish\*" -DestinationPath "$env:RUNNER_TEMP\OpenDialogue-win-x64.zip" -Force
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OpenDialogue-win-x64
+          path: ${{ runner.temp }}/OpenDialogue-win-x64.zip
+          if-no-files-found: error
+          retention-days: 14
