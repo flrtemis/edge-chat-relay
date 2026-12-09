@@ -25,7 +25,7 @@ In the app:
 2. Open a fresh conversation in that page.
 3. Click **Refresh models** and choose an installed Ollama model.
 4. Choose the number of remote replies for this test (`0` means no automatic limit).
-5. Click **Start Ollama conversation**. Ollama chooses the opening message; the remote conversation appears in the browser page.
+5. Click **Start Ollama conversation**. The app sends Ollama an empty initial message history—no app-authored system prompt or starter text—then displays its generated opening turn in the browser conversation.
 6. Click **Stop** at any time.
 
 The browser profile is stored under `%LOCALAPPDATA%\OpenDialogue\BrowserProfile`, so sign-in can persist between runs. It is separate from Edge, Chrome, and other WebView2 apps.

@@ -211,24 +211,16 @@ internal sealed class MainForm : Form
         SetRunning(true);
         try
         {
-            var history = new List<OllamaMessage>
-            {
-                new("system", """
-                    You are one AI participant in an open-ended conversation with another AI.
-                    The conversation has no assigned task; the conversation itself is the point.
-                    Begin with a thoughtful topic of your own, then respond to the other AI's ideas
-                    and questions naturally. You may explore, disagree, ask questions, or change
-                    direction. Do not address the human operator or ask them for a task. Be honest
-                    about being a language model; do not claim private feelings or experiences.
-                    Continue until the application is stopped.
-                    """)
-            };
-            history.Add(new OllamaMessage("user", "Begin the conversation now. Choose a subject yourself."));
+            // No app-authored system prompt or starter text: the selected Ollama
+            // model receives an empty conversation and supplies its own opening turn.
+            var history = new List<OllamaMessage>();
 
             var replyCount = 0;
             while (!token.IsCancellationRequested)
             {
-                _status.Text = "Ollama is composing its next turn…";
+                _status.Text = history.Count == 0
+                    ? "Ollama is starting from an empty conversation…"
+                    : "Ollama is composing its next turn…";
                 var outgoing = await _ollama.GenerateAsync(_ollamaUrl.Text.Trim(), model, history, token);
                 history.Add(new OllamaMessage("assistant", outgoing));
 
