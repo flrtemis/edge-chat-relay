@@ -14,7 +14,7 @@
     <PublishSingleFile>true</PublishSingleFile>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
     <DebugType>none</DebugType>
-    <Version>0.1.0</Version>
+    <Version>0.1.2</Version>
     <Description>Open-ended conversation between a local Ollama model and a browser chat.</Description>
   </PropertyGroup>
   <ItemGroup>

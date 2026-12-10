@@ -16,7 +16,11 @@
 
   let armed = false;
   let sent = false;
-  let baseline = '';
+  let baselineAssistant = '';
+  let baselineTranscript = '';
+  let sentNormalized = '';
+  let sentSignature = '';
+  let outgoingSeen = false;
   let candidate = '';
   let changedAt = 0;
   let lastNotified = '';
@@ -29,6 +33,10 @@
 
   function clean(el) {
     return (el?.innerText || el?.textContent || '').replace(/\r/g, '').trim();
+  }
+
+  function normalize(text) {
+    return String(text || '').replace(/\s+/g, ' ').trim();
   }
 
   function assistantElements() {
@@ -48,12 +56,34 @@
 
   function latestAssistantText() {
     const elements = assistantElements();
-    // Prefer the deepest/latest element if selectors matched nested wrappers.
     for (let i = elements.length - 1; i >= 0; i--) {
       const value = clean(elements[i]);
       if (value) return value;
     }
     return '';
+  }
+
+  // Generic fallback for chat UIs that don't mark assistant messages with
+  // recognizable roles: inspect only the rendered conversation text, not controls.
+  function transcriptText() {
+    const roots = [...document.querySelectorAll('main,[role="main"]')].filter(visible);
+    roots.sort((a, b) => clean(a).length - clean(b).length);
+    const source = roots[roots.length - 1] || document.body;
+    if (!source) return '';
+    const clone = source.cloneNode(true);
+    clone.querySelectorAll(
+      'button,input,textarea,select,nav,header,footer,[role="button"],[role="toolbar"],[role="navigation"],[role="textbox"],[contenteditable="true"]'
+    ).forEach(el => el.remove());
+    return clean(clone);
+  }
+
+  function appendedText(before, after) {
+    const a = normalize(before);
+    const b = normalize(after);
+    let i = 0;
+    const limit = Math.min(a.length, b.length);
+    while (i < limit && a[i] === b[i]) i++;
+    return b.slice(i).trim();
   }
 
   function stopIsVisible() {
@@ -69,19 +99,46 @@
     } catch (_) { }
   }
 
-  function scan() {
-    if (!armed || !sent) return;
-    const latest = latestAssistantText();
-    if (!latest || latest === baseline) return;
-    if (latest !== candidate) {
-      candidate = latest;
+  function updateCandidate(text) {
+    const value = String(text || '').trim();
+    if (!value) return;
+    if (value !== candidate) {
+      candidate = value;
       changedAt = Date.now();
     }
+  }
+
+  function scan() {
+    if (!armed || !sent) return;
+
+    const assistantText = latestAssistantText();
+    if (assistantText && assistantText !== baselineAssistant) {
+      updateCandidate(assistantText);
+    } else {
+      const currentTranscript = transcriptText();
+      const normalizedCurrent = normalize(currentTranscript);
+      if (!outgoingSeen) {
+        const promptIndex = sentSignature ? normalizedCurrent.lastIndexOf(sentSignature) : -1;
+        if (promptIndex < 0) return;
+        outgoingSeen = true;
+      }
+
+      const delta = appendedText(baselineTranscript, currentTranscript);
+      const normalizedDelta = normalize(delta);
+      const promptIndex = sentNormalized ? normalizedDelta.lastIndexOf(sentNormalized) : -1;
+      const replyText = promptIndex >= 0
+        ? normalizedDelta.slice(promptIndex + sentNormalized.length).trim()
+        : '';
+      const statusOnly = /^(thinking|working|searching|reasoning|generating|loading)[. …]*$/i.test(replyText);
+      if (!statusOnly) updateCandidate(replyText);
+    }
+
+    if (!candidate || candidate === lastNotified) return;
     if (stopIsVisible()) {
       changedAt = Date.now();
       return;
     }
-    if (Date.now() - changedAt >= 1800 && candidate !== lastNotified) {
+    if (Date.now() - changedAt >= 1800) {
       armed = false;
       sent = false;
       lastNotified = candidate;
@@ -152,7 +209,11 @@
     const composer = findComposer();
     if (!composer) return false;
 
-    baseline = latestAssistantText();
+    baselineAssistant = latestAssistantText();
+    baselineTranscript = transcriptText();
+    sentNormalized = normalize(value);
+    sentSignature = sentNormalized.slice(0, 120);
+    outgoingSeen = false;
     candidate = '';
     changedAt = 0;
     lastNotified = '';

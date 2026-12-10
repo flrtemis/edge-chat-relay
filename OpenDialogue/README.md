@@ -41,7 +41,7 @@ The executable is framework-dependent, so the .NET 8 Windows Desktop Runtime mus
 
 ## Prototype limitations
 
-- Reply capture uses generic DOM heuristics. Some chat sites may need a site-specific selector/adapter. If automatic capture misses a reply, select the reply text in the page and click **Use selected reply**.
+- The browser bridge first uses semantic assistant-message markers, then falls back to the newly appended text in the visible conversation. **Use selected reply** is a recovery control for pages whose rendered conversation cannot be read reliably; it should not be needed in the normal exchange.
 - The app can only continue while the chat page is signed in and open to the intended conversation.
 - The Ollama conversation history lives in memory for the current run; the remote page keeps its own thread history.
 - A finite reply limit is enabled by default for the first test. Set it to `0` for an unbounded run; **Stop** remains available.
