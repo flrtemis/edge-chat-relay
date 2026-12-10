@@ -15,9 +15,18 @@ internal sealed class MainForm : Form
     private readonly NumericUpDown _maxReplies = new() { Width = 65, Minimum = 0, Maximum = 10000, Value = 8 };
     private readonly Button _start = new() { Text = "Start Ollama conversation" };
     private readonly Button _stop = new() { Text = "Stop", Enabled = false };
-    private readonly Button _useSelection = new() { Text = "Use selected reply", Enabled = false };
     private readonly ToolStripStatusLabel _status = new() { Spring = true, TextAlign = System.Drawing.ContentAlignment.MiddleLeft };
     private readonly WebView2 _browser = new() { Dock = DockStyle.Fill };
+    private readonly RichTextBox _transcript = new()
+    {
+        Dock = DockStyle.Fill,
+        ReadOnly = true,
+        BorderStyle = BorderStyle.None,
+        BackColor = System.Drawing.Color.White,
+        Font = new System.Drawing.Font("Segoe UI", 10F),
+        DetectUrls = true
+    };
+    private readonly SiteProfileStore _siteProfiles = new();
     private readonly OllamaClient _ollama = new();
 
     private TaskCompletionSource<string>? _pendingReply;
@@ -41,7 +50,6 @@ internal sealed class MainForm : Form
         _refreshModels.Click += async (_, _) => await RefreshModelsAsync();
         _start.Click += async (_, _) => await StartConversationAsync();
         _stop.Click += (_, _) => _sessionCancellation?.Cancel();
-        _useSelection.Click += async (_, _) => await UseSelectedTextAsync();
         Shown += async (_, _) => await InitializeBrowserAsync();
         FormClosing += (_, _) =>
         {
@@ -89,7 +97,31 @@ internal sealed class MainForm : Form
         agentRow.Controls.Add(_maxReplies);
         agentRow.Controls.Add(_start);
         agentRow.Controls.Add(_stop);
-        agentRow.Controls.Add(_useSelection);
+
+        var workspace = new SplitContainer
+        {
+            Dock = DockStyle.Fill,
+            Size = new System.Drawing.Size(1200, 700),
+            Orientation = Orientation.Vertical,
+            SplitterDistance = 420,
+            FixedPanel = FixedPanel.Panel1,
+            Panel1MinSize = 280,
+            Panel2MinSize = 420,
+            BorderStyle = BorderStyle.FixedSingle
+        };
+        var transcriptPanel = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2, ColumnCount = 1, Padding = new Padding(8) };
+        transcriptPanel.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
+        transcriptPanel.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        transcriptPanel.Controls.Add(new Label
+        {
+            Text = "Conversation",
+            Dock = DockStyle.Fill,
+            Font = new System.Drawing.Font("Segoe UI", 11F, System.Drawing.FontStyle.Bold),
+            TextAlign = System.Drawing.ContentAlignment.MiddleLeft
+        }, 0, 0);
+        transcriptPanel.Controls.Add(_transcript, 0, 1);
+        workspace.Panel1.Controls.Add(transcriptPanel);
+        workspace.Panel2.Controls.Add(_browser);
 
         var status = new StatusStrip();
         status.Items.Add(_status);
@@ -97,7 +129,7 @@ internal sealed class MainForm : Form
 
         root.Controls.Add(browserRow, 0, 0);
         root.Controls.Add(agentRow, 0, 1);
-        root.Controls.Add(_browser, 0, 2);
+        root.Controls.Add(workspace, 0, 2);
         Controls.Add(root);
         Controls.Add(status);
     }
@@ -114,12 +146,22 @@ internal sealed class MainForm : Form
             await _browser.EnsureCoreWebView2Async(environment);
             await _browser.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(BrowserBridge.Script);
             _browser.CoreWebView2.WebMessageReceived += OnWebMessageReceived;
-            _browser.CoreWebView2.NavigationCompleted += (_, args) =>
+            _browser.CoreWebView2.NavigationCompleted += async (_, args) =>
             {
                 if (args.IsSuccess)
                 {
                     _status.Text = "Chat page ready. Sign in if needed; start when the conversation is open.";
-                    if (Uri.TryCreate(_browser.Source?.ToString(), UriKind.Absolute, out var uri)) _url.Text = uri.ToString();
+                    if (Uri.TryCreate(_browser.Source?.ToString(), UriKind.Absolute, out var uri))
+                    {
+                        _url.Text = uri.ToString();
+                        var profile = _siteProfiles.Get(uri.Host);
+                        if (profile != null)
+                        {
+                            var json = JsonSerializer.Serialize(profile, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+                            await _browser.CoreWebView2.ExecuteScriptAsync(
+                                $"window.__openDialogueSetProfile && window.__openDialogueSetProfile({json});");
+                        }
+                    }
                 }
                 else
                 {
@@ -214,6 +256,7 @@ internal sealed class MainForm : Form
             // No app-authored system prompt or starter text: the selected Ollama
             // model receives an empty conversation and supplies its own opening turn.
             var history = new List<OllamaMessage>();
+            _transcript.Clear();
 
             var replyCount = 0;
             while (!token.IsCancellationRequested)
@@ -223,9 +266,11 @@ internal sealed class MainForm : Form
                     : "Ollama is composing its next turn…";
                 var outgoing = await _ollama.GenerateAsync(_ollamaUrl.Text.Trim(), model, history, token);
                 history.Add(new OllamaMessage("assistant", outgoing));
+                AppendTurn("Ollama", outgoing, System.Drawing.Color.FromArgb(30, 88, 150));
 
                 _status.Text = "Sending Ollama's turn to the chat page; waiting for its reply…";
                 var remoteReply = await SendAndWaitForReplyAsync(outgoing, token);
+                AppendTurn("Browser AI", remoteReply, System.Drawing.Color.FromArgb(35, 125, 82));
                 history.Add(new OllamaMessage("user", remoteReply));
                 replyCount++;
                 _status.Text = $"Round trip {replyCount} complete. Ollama is continuing…";
@@ -244,7 +289,7 @@ internal sealed class MainForm : Form
         }
         catch (TimeoutException)
         {
-            _status.Text = "Timed out waiting for a chat reply. This page may need a site-specific reply selector.";
+            _status.Text = "No completed reply was detected within five minutes. The conversation is paused; check the browser pane before restarting.";
         }
         catch (Exception ex)
         {
@@ -267,7 +312,6 @@ internal sealed class MainForm : Form
 
         var completion = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
         _pendingReply = completion;
-        _useSelection.Enabled = true;
         try
         {
             var encodedText = JsonSerializer.Serialize(text);
@@ -280,7 +324,6 @@ internal sealed class MainForm : Form
         finally
         {
             if (ReferenceEquals(_pendingReply, completion)) _pendingReply = null;
-            _useSelection.Enabled = false;
         }
     }
 
@@ -290,7 +333,17 @@ internal sealed class MainForm : Form
         {
             using var document = JsonDocument.Parse(e.WebMessageAsJson);
             var root = document.RootElement;
-            if (!root.TryGetProperty("type", out var type) || type.GetString() != "assistant-reply") return;
+            if (!root.TryGetProperty("type", out var type)) return;
+            if (type.GetString() == "site-profile")
+            {
+                var host = root.TryGetProperty("host", out var hostValue) ? hostValue.GetString() : null;
+                var composer = root.TryGetProperty("composerSelector", out var composerValue) ? composerValue.GetString() : null;
+                var assistant = root.TryGetProperty("assistantSelector", out var assistantValue) ? assistantValue.GetString() : "";
+                if (!string.IsNullOrWhiteSpace(host) && !string.IsNullOrWhiteSpace(composer))
+                    _siteProfiles.Save(new SiteProfile(host, composer, assistant ?? ""));
+                return;
+            }
+            if (type.GetString() != "assistant-reply") return;
             var text = root.TryGetProperty("text", out var value) ? value.GetString()?.Trim() : null;
             if (!string.IsNullOrWhiteSpace(text)) _pendingReply?.TrySetResult(text);
         }
@@ -300,26 +353,18 @@ internal sealed class MainForm : Form
         }
     }
 
-    private async Task UseSelectedTextAsync()
+    private void AppendTurn(string speaker, string text, System.Drawing.Color color)
     {
-        if (_pendingReply == null || _browser.CoreWebView2 == null) return;
-        try
-        {
-            var raw = await _browser.CoreWebView2.ExecuteScriptAsync(
-                "window.__openDialogueSelectedText ? window.__openDialogueSelectedText() : '';" );
-            var selected = JsonSerializer.Deserialize<string>(raw)?.Trim();
-            if (string.IsNullOrWhiteSpace(selected))
-            {
-                _status.Text = "Select the remote AI's reply in the page first.";
-                return;
-            }
-            _pendingReply.TrySetResult(selected);
-            _status.Text = "Selected reply passed to Ollama.";
-        }
-        catch (Exception ex)
-        {
-            _status.Text = "Could not read selected text: " + ex.Message;
-        }
+        _transcript.SelectionStart = _transcript.TextLength;
+        _transcript.SelectionLength = 0;
+        _transcript.SelectionColor = color;
+        _transcript.SelectionFont = new System.Drawing.Font(_transcript.Font, System.Drawing.FontStyle.Bold);
+        _transcript.AppendText(speaker + "\r\n");
+        _transcript.SelectionColor = _transcript.ForeColor;
+        _transcript.SelectionFont = _transcript.Font;
+        _transcript.AppendText(text + "\r\n\r\n");
+        _transcript.SelectionStart = _transcript.TextLength;
+        _transcript.ScrollToCaret();
     }
 
     private void SetRunning(bool running)

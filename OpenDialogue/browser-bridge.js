@@ -14,6 +14,9 @@
     'message-content'
   ];
 
+  let siteProfile = null;
+  let activeComposer = null;
+  let lastProfileSignature = '';
   let armed = false;
   let sent = false;
   let baselineAssistant = '';
@@ -41,7 +44,8 @@
 
   function assistantElements() {
     const found = new Set();
-    for (const selector of assistantSelectors) {
+    const selectors = [siteProfile?.assistantSelector, ...assistantSelectors].filter(Boolean);
+    for (const selector of selectors) {
       try {
         for (const el of document.querySelectorAll(selector)) {
           if (visible(el) && clean(el)) found.add(el);
@@ -114,6 +118,7 @@
     const assistantText = latestAssistantText();
     if (assistantText && assistantText !== baselineAssistant) {
       updateCandidate(assistantText);
+      learnSiteProfile(activeComposer);
     } else {
       const currentTranscript = transcriptText();
       const normalizedCurrent = normalize(currentTranscript);
@@ -165,7 +170,68 @@
     return el.isContentEditable === true || el.getAttribute('role') === 'textbox';
   }
 
+  function stableSelector(el) {
+    if (!el) return '';
+    const tag = el.tagName.toLowerCase();
+    const attributes = ['data-testid', 'data-message-author-role', 'aria-label', 'name'];
+    for (const attribute of attributes) {
+      const value = el.getAttribute(attribute);
+      if (!value) continue;
+      const selector = `${tag}[${attribute}="${CSS.escape(value)}"]`;
+      try { if (document.querySelectorAll(selector).length === 1) return selector; } catch (_) { }
+    }
+    if (el.id) {
+      const selector = `#${CSS.escape(el.id)}`;
+      try { if (document.querySelectorAll(selector).length === 1) return selector; } catch (_) { }
+    }
+    const parts = [];
+    let node = el;
+    while (node && node.nodeType === Node.ELEMENT_NODE && node !== document.body) {
+      let part = node.tagName.toLowerCase();
+      const parent = node.parentElement;
+      if (parent) {
+        const sameTag = [...parent.children].filter(child => child.tagName === node.tagName);
+        if (sameTag.length > 1) part += `:nth-of-type(${sameTag.indexOf(node) + 1})`;
+      }
+      parts.unshift(part);
+      const selector = parts.join(' > ');
+      try { if (document.querySelectorAll(selector).length === 1) return selector; } catch (_) { }
+      node = parent;
+    }
+    return parts.join(' > ');
+  }
+
+  function learnSiteProfile(composer) {
+    const assistants = assistantElements();
+    const assistant = assistants[assistants.length - 1];
+    const profile = {
+      host: location.host,
+      composerSelector: stableSelector(composer),
+      assistantSelector: siteProfile?.assistantSelector || stableSelector(assistant)
+    };
+    const signature = `${profile.composerSelector}|${profile.assistantSelector}`;
+    if (profile.composerSelector && signature !== lastProfileSignature) {
+      lastProfileSignature = signature;
+      post({ type: 'site-profile', ...profile });
+    }
+  }
+
+  window.__openDialogueSetProfile = function(profile) {
+    if (profile && profile.host === location.host && profile.composerSelector) {
+      siteProfile = profile;
+      return true;
+    }
+    siteProfile = null;
+    return false;
+  };
+
   function findComposer() {
+    if (siteProfile?.composerSelector) {
+      try {
+        const saved = document.querySelector(siteProfile.composerSelector);
+        if (isEditable(saved)) return saved;
+      } catch (_) { }
+    }
     const candidates = [...document.querySelectorAll('textarea,input,[contenteditable="true"],[role="textbox"]')]
       .filter(isEditable);
     candidates.sort((a, b) => {
@@ -209,6 +275,8 @@
     const composer = findComposer();
     if (!composer) return false;
 
+    activeComposer = composer;
+    learnSiteProfile(composer);
     baselineAssistant = latestAssistantText();
     baselineTranscript = transcriptText();
     sentNormalized = normalize(value);
@@ -234,7 +302,4 @@
     return true;
   };
 
-  window.__openDialogueSelectedText = function() {
-    return String(window.getSelection?.() || '').trim();
-  };
 })();
