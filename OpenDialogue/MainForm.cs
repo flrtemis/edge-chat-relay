@@ -9,7 +9,7 @@ internal sealed class MainForm : Form
 {
     private readonly TextBox _url = new() { Width = 500, PlaceholderText = "Chat page URL" };
     private readonly Button _go = new() { Text = "Open" };
-    private readonly TextBox _ollamaUrl = new() { Width = 165, Text = "http://127.0.0.1:11434" };
+    private readonly TextBox _ollamaUrl = new() { Width = 165, Text = "http://172.27.81.242:11434" };
     private readonly ComboBox _model = new() { Width = 180, DropDownStyle = ComboBoxStyle.DropDown };
     private readonly Button _refreshModels = new() { Text = "Refresh models" };
     private readonly NumericUpDown _maxReplies = new() { Width = 65, Minimum = 0, Maximum = 10000, Value = 8 };
